@@ -246,8 +246,8 @@ function stop(){gen++;pre=[]}
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function botTurn(){const g=++gen;if(!bot||over||S.w===!!me)return;
  const root=S,start=Date.now(),think=700+Math.random()*1300;let a=-1e9,out;await wait(260);
- const theory=learn&&bookMove();if(theory){await wait(400);if(g===gen)commit(theory,null,true);return}
- if(depth===2)out=await ask(2500);else for(const m of moves(root).sort(()=>Math.random()-.5)){if(g!==gen)return;const x=-search(apply(root,m),depth,-1e9,-a);if(x>a){a=x;out=m}await wait(0)}
+ const theory=learn?bookMove():repMove();if(theory){await wait(400+Math.random()*500);if(g===gen)commit(theory,null,true);return}
+ if(depth===2)out=await ask(2500);else{const margin=depth?35:90,list=[];for(const m of moves(root).sort(()=>Math.random()-.5)){if(g!==gen)return;const x=-search(apply(root,m),depth,-1e9,margin-a);list.push([x,m]);if(x>a)a=x;await wait(0)}out=pickOne(list.filter(c=>c[0]>a-margin))?.[1]}
  await wait(Math.max(0,think-(Date.now()-start)));if(g!==gen||!out)return;
  commit(out,null,true);
  if(pre.length&&!over){const[f,t]=pre.shift(),m=moves(S).find(x=>x[0]===f&&x[1]===t);if(m)setTimeout(()=>{if(!over&&S.w===!!me)commit(m,'q',true)},230);else{pre=[];beep(130,.2);draw()}}}
@@ -337,10 +337,11 @@ function evaluate(s){const PV={p:100,n:320,b:335,r:500,q:900,k:0},b=s.b,files=[[
   v+=w?x:-x});
  return(s.w?v:-v)+10}
 function deep(root,ms,seen){const val={p:1,n:3,b:3,r:5,q:9,k:20,'':0},tt=new Map,path=new Set,killer=[],end=Date.now()+ms;let nodes=0,top;
+ const R=Array.from({length:128},()=>Math.random()*24-12),judge=s=>{let v=0;s.b.forEach((p,i)=>{if(p)v+=white(p)?R[i]:-R[64+i]});return Math.round(evaluate(s)+(s.w?v:-v))};
  const tick=()=>{if(!(++nodes&255)&&Date.now()>end&&top)throw 0};
  const sorted=(s,list,first,ply)=>list.map(m=>{const[f,t]=m,v=s.b[t].toLowerCase(),me=s.b[f].toLowerCase();return[first&&f===first[0]&&t===first[1]?1e6:v?1e4+val[v]*100-val[me]:me==='p'&&(t<8||t>55)?9e3:killer[ply]===f*64+t?8e3:0,m]}).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
  function quiesce(s,a,z,ply){tick();const chk=ply<24&&inCheck(s,s.w);let stand=-1e9,any=false;
-  if(!chk){stand=evaluate(s);if(stand>=z||ply>=24)return stand;if(stand>a)a=stand}
+  if(!chk){stand=judge(s);if(stand>=z||ply>=24)return stand;if(stand>a)a=stand}
   let list=moves(s,true);if(!chk)list=list.filter(([f,t])=>s.b[t]&&stand+val[s.b[t].toLowerCase()]*100+200>a||(t<8||t>55)&&s.b[f].toLowerCase()==='p');
   for(const m of sorted(s,list,null,ply)){const n=apply(s,m);if(inCheck(n,s.w))continue;any=true;const x=-quiesce(n,-z,-a,ply+1);if(x>=z)return x;if(x>a)a=x}
   return chk&&!any?-1e6+ply:a}
@@ -417,8 +418,15 @@ function panel(title,lines,buttons=[]){const box=$('adv');box.hidden=false;docum
  btn('adv','✕','Tutup saran',()=>{closeAdv();draw()}).className='x';
  for(const x of lines){const e=document.createElement('p');e.textContent=x;box.append(e)}
  for(const[t,fn]of buttons){btn('adv',t,t,fn).className='act'}}
+async function askWhy(job,s,m,why,score,b){const box=$('adv');let p=box.querySelector('.ai');
+ if(!p){p=document.createElement('p');p.className='ai';b.before(p)}p.textContent='…';b.disabled=true;p.scrollIntoView({block:'nearest'});
+ const clean=t=>t.replace(/\[[^\]]*(\]|$)/g,'').trim(),live=()=>adv===job&&p.isConnected;
+ try{const out=await gemini(`FEN: ${fen(s)}\nKenapa disarankan ${nm(s.b[m[0]])} ${sq(m[0])} ke ${sq(m[1])}? Fakta: ${why.join(' ')} ${score}\nLangsung jelaskan alasannya.`,t=>{if(live()){p.textContent=clean(t);p.scrollIntoView({block:'nearest'})}});
+  if(live()){b.remove();aiArrows(out)}}
+ catch(e){if(!live())return;p.textContent='AI tidak terhubung. '+e.message;b.disabled=false;b.textContent='Coba lagi';
+  if(!box.querySelector('.key'))btn('adv','Ganti key','Ganti key',()=>{const k=window.prompt('API key Gemini');if(k&&k.trim()){try{localStorage.setItem('gkey2',k.trim())}catch(x){}askWhy(job,s,m,why,score,b)}}).className='act key'}}
 function local(job){const s=S;panel('Mesin cadangan (bukan Stockfish)',['Menghitung…']);ask(3000).then(m=>{if(adv!==job||S!==s||!m)return;hint=m;tactics(s,m,[]);
- panel('Saran mesin cadangan',[`${nm(s.b[m[0]])} ${sq(m[0])} → ${sq(m[1])}`,...explain(s,m)]);draw()})}
+ const why=explain(s,m);panel('Saran mesin cadangan',[`${nm(s.b[m[0]])} ${sq(m[0])} → ${sq(m[1])}`,...why],[['Tanya AI',b=>askWhy(job,s,m,why,'',b)]]);draw()})}
 async function suggest(){if(over)return panel('Permainan selesai',['Tidak ada langkah untuk disarankan.']);
  if(!human())return panel('Saran',['Tunggu giliranmu.']);
  const s=S,job=adv={key:keyOf(s)},alive=()=>adv===job&&S===s&&!over;
@@ -428,8 +436,7 @@ async function suggest(){if(over)return panel('Permainan selesai',['Tidak ada la
   if(!m)throw Error('illegal');hint=m;tactics(s,m,r.a&&r.a.pv[0]===u?r.a.pv:[]);const[f,t]=m,p=s.b[f],why=explain(s,m,r.a),promo=u[4];
   if(promo)why.unshift('Promosikan menjadi '+NM[promo]+'.');
   if(r.a&&r.b&&r.a.type==='cp'&&r.b.type==='cp'&&r.a.score-r.b.score>=150)why.push('Langkah lain jauh lebih lemah di posisi ini.');
-  const look=()=>{draw();$('c').scrollIntoView({behavior:'smooth',block:'center'})};
-  panel('Rekomendasi Terbaik',[`${nm(p)} · ${sq(f)} → ${sq(t)}${promo?' ='+promo.toUpperCase():''}`,...why,'Evaluasi: '+evalText(r.a)+(r.a?` (kedalaman ${r.a.depth})`:'')],[['Lihat di papan',look]]);draw()}
+  panel('Rekomendasi Terbaik',[`${nm(p)} · ${sq(f)} → ${sq(t)}${promo?' ='+promo.toUpperCase():''}`,...why,'Evaluasi: '+evalText(r.a)+(r.a?` (kedalaman ${r.a.depth})`:'')],[['Tanya AI',b=>askWhy(job,s,m,why,evalText(r.a),b)]]);draw()}
  catch(e){if(adv!==job)return;panel('Analisis gagal',['Stockfish tidak bisa dimuat atau tidak merespons. Periksa koneksi internet, lalu coba lagi.'],[['Coba lagi',suggest],['Pakai mesin cadangan',()=>local(job)]])}
  finally{if(adv===job)nav.hint.disabled=false}}
 tool('hint',I.bulb,'Saran',suggest);
@@ -570,10 +577,23 @@ async function question(q){const id=++note,s=S;coach('Coach');const m=await ask(
  const x=situation(s);if(m&&s.w===!!me){x.arrows.push([m[0],m[1],GREEN]);x.squares.push([m[1],GREEN])}mark(x.arrows,x.squares);
  say('Coach',`FEN: ${fen(s)}\nMurid bermain ${me?'putih':'hitam'}. ${m?`Langkah terbaik menurut mesin (panah hijau): ${nm(s.b[m[0]])} ${sq(m[0])} ke ${sq(m[1])}. ${explain(s,m).join(' ')}`:''} ${x.words.join('; ')}\nPertanyaan: ${q}`)}
 /* bimbingan tiap giliran */
-const BOOK=[['Italia','e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1 e8g8'],['London','d2d4 d7d5 c1f4 g8f6 e2e3 e7e6 g1f3 c7c5 c2c3 b8c6 b1d2 f8d6'],['Gambit Menteri','d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8 g1f3 b8d7']];
+const BOOK=[
+ ['Italia','e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1 e8g8|e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8c5 e1g1 d7d6 c2c3 a7a6|e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 b2b4 c5b4 c2c3 b4a5 d2d4 e5d4'],
+ ['Spanyol','e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6|e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 e1g1 f6e4 d2d4 e4d6 b5c6 d7c6'],
+ ['Sisilia','e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6|e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g8f6 b1c3 e7e5|e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 f1g2 f8g7'],
+ ['London','d2d4 d7d5 c1f4 g8f6 e2e3 e7e6 g1f3 c7c5 c2c3 b8c6 b1d2 f8d6|d2d4 g8f6 c1f4 g7g6 e2e3 f8g7 g1f3 e8g8 f1e2 d7d6'],
+ ['Gambit Menteri','d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8 g1f3 b8d7|d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 d5c4 a2a4 c8f5|d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 g1f3 e8g8'],
+ ['Inggris','c2c4 e7e5 b1c3 g8f6 g1f3 b8c6 g2g3 d7d5 c4d5 f6d5|c2c4 c7c5 g1f3 b8c6 b1c3 g7g6|g1f3 d7d5 g2g3 g8f6 f1g2 e7e6 e1g1 f8e7']];
+/* variasi bot di semua level */
+const EXTRA='e2e4 e7e6 d2d4 d7d5 b1c3 g8f6|e2e4 c7c6 d2d4 d7d5 e4e5 c8f5|e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5|e2e4 d7d5 e4d5 d8d5 b1c3 d5a5|e2e4 g8f6 e4e5 f6d5 d2d4 d7d6|e2e4 e7e5 b1c3 g8f6 f2f4 d7d5|e2e4 e7e5 d2d4 e5d4 d1d4 b8c6|d2d4 g8f6 c2c4 e7e6 b1c3 f8b4|d2d4 f7f5 g2g3 g8f6 f1g2 g7g6';
+function repMove(){const played=hist.slice(1).map(x=>sq(x.last[0])+sq(x.last[1])),limit=[4,8,14][depth];if(played.length>=limit)return;
+ const next=[...BOOK.flatMap(x=>x[1].split('|')),...EXTRA.split('|')].map(l=>l.split(' ')).filter(l=>l.length>played.length&&played.every((x,i)=>x===l[i])).map(l=>l[played.length]);
+ const u=pickOne([...new Set(next)]);return u&&moves(S).find(x=>sq(x[0])+sq(x[1])===u)}
+const pickOne=a=>a[Math.random()*a.length|0];
 let opening=0,grades=[];
-function bookMove(){if(opening<0)return;const line=BOOK[opening][1].split(' '),played=hist.slice(1).map(x=>sq(x.last[0])+sq(x.last[1]));
- if(played.length>=line.length||played.some((x,i)=>x!==line[i]))return;const u=line[played.length];return moves(S).find(x=>sq(x[0])+sq(x[1])===u)}
+function bookMove(){if(opening<0)return;const played=hist.slice(1).map(x=>sq(x.last[0])+sq(x.last[1]));
+ const next=BOOK[opening][1].split('|').map(l=>l.split(' ')).filter(l=>l.length>played.length&&played.every((x,i)=>x===l[i])).map(l=>l[played.length]);
+ const u=pickOne(next);return u&&moves(S).find(x=>sq(x[0])+sq(x[1])===u)}
 const phase=s=>{const heavy=s.b.filter(p=>p&&'nbrq'.includes(p.toLowerCase())).length;return heavy<=6?'akhir permainan':san.length<16?'pembukaan':'permainan tengah'};
 async function guide(){if(!learn||lesson||over||S.w!==!!me)return;const id=++note,s=S;coach('Giliranmu');
  const theory=bookMove(),m=theory||await ask(900,s);if(id!==note||S!==s||!m)return;
@@ -607,7 +627,7 @@ const squareOf=x=>'abcdefgh'.indexOf(x[0])+(8-x[1])*8;
 function startLesson(k){const L=LESSONS[k];begin(0);lesson=L;marks=null;S={b:[...L.rows].map(c=>c==='.'?'':c),w:true,cs:'',e:-1,last:[],half:0};hist=[S];san=[];v=0;draw();
  say('Latihan: '+L.name,`FEN: ${fen(S)}\nBeri tantangan ini ke murid tanpa membocorkan jawabannya: ${L.goal}`,[['Tunjukkan',()=>showMove(L)]])}
 function showMove(L){const f=squareOf(L.move),t=squareOf(L.move.slice(2));mark([[f,t,GREEN]],[[f,BLUE],[t,GREEN]])}
-function begin(withBot){stop();grades=[];if(!saved)saved=[bot,depth,mins,me];lesson=null;marks=null;note++;bot=withBot;depth=1;mins=0;me=1;newChess();setLearn(true)}
+function begin(withBot){stop();grades=[];if(!saved)saved=[bot,depth,mins,me];lesson=null;marks=null;note++;if(withBot)opening=Math.random()*BOOK.length|0;bot=withBot;depth=1;mins=0;me=1;newChess();setLearn(true)}
 const baseCommit=commit;commit=function(m,promo,anim){const s=S,on=learn,L=lesson,mineMove=on&&(L||s.w===!!me);baseCommit(m,promo,anim);
  if(!on)return;
  if(!mineMove){if(!L)over?summary():guide();return}
@@ -632,7 +652,7 @@ const tb=(html,label,fn,cls='')=>{const b=document.createElement('button');b.inn
 const dots=ARC.map((c,i)=>{const b=tb('','Warna '+(i+1),()=>{color=i;drawing=true;erasing=false},'c');b.style.setProperty('--k',c);return b});
 const eraser=tb(path('M8 20h12M4 15l9-10 7 7-7 8H9zM9 10l7 7'),'Hapus satu panah',()=>{erasing=!erasing;drawing=true;from=-1});
 const wipe=tb(path('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'),'Hapus semua panah',()=>{arrows=[];from=-1;erasing=false});
-tb(path('M5 13l4 4L19 7'),'Selesai',()=>{drawing=erasing=false;from=pin=-1});
+tb(path('M6 6l12 12M18 6L6 18'),'Tutup',()=>{drawing=erasing=false;from=pin=-1});
 const at2=i=>{const n=flip?63-i:i;return[n%8+.5,(n>>3)+.5]};
 function points(f,t){const a=at2(f),b=at2(t),dx=Math.abs(b[0]-a[0]),dy=Math.abs(b[1]-a[1]);
  return dx*dy===2?[a,dx>dy?[b[0],a[1]]:[a[0],b[1]],b]:[a,b]}
@@ -651,7 +671,7 @@ function drawAnno(){const el=$('c');if(!hist)return;
  const age=Date.now()-pinAt;
  if(pin>=0&&!drawing&&!over&&!pro&&age<2350){const[x,y]=at2(pin),b=document.createElement('div');b.className='pen';b.setAttribute('role','button');b.setAttribute('aria-label','Gambar panah');b.innerHTML=path(PEN);
   b.style.left=x*12.5+'%';b.style.top=y*12.5+'%';b.style.animationDelay=-age+'ms';el.append(b)}
- anno.hidden=!drawing&&!arrows.length;document.body.classList.toggle('anno',!anno.hidden);
+ anno.hidden=!drawing;document.body.classList.toggle('anno',!anno.hidden);
  dots.forEach((b,i)=>b.classList.toggle('on',drawing&&!erasing&&i===color));eraser.classList.toggle('on',erasing);wipe.disabled=!arrows.length}
 function segDist(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
 const frame=$('c').parentNode;let before=0;
